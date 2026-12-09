@@ -15,6 +15,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import (
     ATTR_DEVICE,
     ATTR_FIELD_EFFECTS,
+    ATTR_LIGHT_CONFIG,
+    ATTR_MAX_BRIGHTNESS,
     ATTR_FIELD_TYPE,
     ATTR_LIGHT_EFFECT,
     ATTR_LIGHT_EFFECT_CONFIG,
@@ -241,21 +243,44 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
         await self._updater.async_request_refresh()
 
     async def _output_toggle(self, state: bool) -> None:
-        """Send the area's effect to its LEDs (on) or only render it (off).
+        """Send the area's effect to its LEDs (on) or stop it (off).
+
+        A whole device stops sending (preview_only), so the device can show its
+        own effects again. A slice of a shared device keeps sending, black
+        (max_brightness 0): see LedFxUpdater._add_output_entity.
 
         :param state: bool: State
         """
 
-        try:
-            await self._updater.client.update_virtual_config(
-                self._attr_device_code, {ATTR_PREVIEW_ONLY: not state}
+        code: str = self._attr_device_code
+        is_slice: bool = bool(self._updater.data.get(f"{code}_{ATTR_OUTPUT}_slice"))
+        config: dict = {ATTR_PREVIEW_ONLY: not state}
+
+        if is_slice:
+            current: float = float(
+                self._updater.data.get(f"{code}_{ATTR_LIGHT_CONFIG}", {}).get(
+                    ATTR_MAX_BRIGHTNESS, 1
+                )
             )
+
+            if not state and current > 0:
+                self._updater.output_brightness[code] = current
+
+            config = {
+                ATTR_PREVIEW_ONLY: False,
+                ATTR_MAX_BRIGHTNESS: self._updater.output_brightness.get(code, 1.0)
+                if state
+                else 0,
+            }
+
+        try:
+            await self._updater.client.update_virtual_config(code, config)
         except LedFxError as _e:
             raise HomeAssistantError(
                 f"LedFx did not turn {self.name} {'on' if state else 'off'}"
             ) from _e
 
-        if not state:
+        if not state and not is_slice:
             # A preview-only virtual stops writing to its device, but a device
             # shared by several virtuals keeps sending the last frame this one
             # wrote. Blank it once; with preview_only set, nothing overwrites it.

@@ -45,6 +45,8 @@ from .const import (
     ATTR_OUTPUT,
     ATTR_OUTPUT_NAME,
     ATTR_PREVIEW_ONLY,
+    ATTR_MAX_BRIGHTNESS,
+    ATTR_IS_DEVICE,
     ATTR_CURRENT_SCENE_NAME,
     ATTR_DEVICE_SW_VERSION,
     ATTR_NEXT_SCENE_CHANGE,
@@ -201,6 +203,8 @@ class LedFxUpdater(DataUpdateCoordinator):
         self.texts: dict[str, LedFxEntityDescription] = {}
         self.sensors: dict[str, LedFxEntityDescription] = {}
         self.switches: dict[str, LedFxEntityDescription] = {}
+        # Last non-zero max_brightness of each slice its Output switch turned off.
+        self.output_brightness: dict[str, float] = {}
 
         self.effect_properties: dict = {}
         self.colors: dict = {}
@@ -735,20 +739,32 @@ class LedFxUpdater(DataUpdateCoordinator):
             )
 
     def _add_output_entity(
-        self, data: dict, code: str, config: dict, device_info: DeviceInfo
+        self, data: dict, code: str, virtual: dict, device_info: DeviceInfo
     ) -> None:
-        """Track a virtual's output (not preview_only) and register its switch.
+        """Track a virtual's output and register its switch.
+
+        A virtual that is a whole device sends while it isn't preview_only. A
+        slice of a device (is_device false, e.g. one WLED segment) must keep
+        sending: LedFx flushes a shared device only when its priority virtual
+        updates, and a preview_only virtual never does, so a quiet first slice
+        would stop the whole device. A slice is "off" while max_brightness is 0.
 
         :param data: dict
         :param code: str: Device code
-        :param config: dict: Virtual config
+        :param virtual: dict: Virtual
         :param device_info: DeviceInfo: Device Info object
         """
+
+        config: dict = virtual.get("config", {})
 
         if ATTR_PREVIEW_ONLY not in config:
             return
 
-        data[f"{code}_{ATTR_OUTPUT}"] = not config[ATTR_PREVIEW_ONLY]
+        is_slice: bool = not virtual.get(ATTR_IS_DEVICE, True)
+        data[f"{code}_{ATTR_OUTPUT}_slice"] = is_slice
+        data[f"{code}_{ATTR_OUTPUT}"] = not config[ATTR_PREVIEW_ONLY] and (
+            not is_slice or float(config.get(ATTR_MAX_BRIGHTNESS, 1)) > 0
+        )
 
         field_key: str = f"{code}_{ATTR_OUTPUT}"
         if field_key in self.switches:
@@ -870,7 +886,7 @@ class LedFxUpdater(DataUpdateCoordinator):
             )
 
             self._prepare_device_fields(code, device_info)
-            self._add_output_entity(data, code, device_config, device_info)
+            self._add_output_entity(data, code, device, device_info)
 
             for select_key, select_name, select_icon, select_type in (
                 (

@@ -28,9 +28,14 @@ integration repository to install them.
   LedFx are removed.
 - Scene names keep apostrophes and short words as written ("New Year's Eve", "Fourth of July").
 - A Brightness number (0–100 %) sets LedFx's global brightness, which scales everything LedFx sends.
-- Each virtual gets an Output switch. Off keeps LedFx rendering the effect but stops it reaching the LEDs
-  (LedFx's "preview only") and blanks the area once, since a device shared by several virtuals would otherwise
-  keep showing its last frame. Scenes and playlists leave it alone, so an area stays off while they change.
+- Each virtual gets an Output switch. Scenes and playlists leave it alone, so an area stays off while they change.
+  - For a virtual that is a whole device, off keeps LedFx rendering the effect but stops it reaching the LEDs
+    (LedFx's "preview only") and blanks it once, so the device can show its own effects again.
+  - For a slice of a device (a virtual that isn't the device itself, such as one WLED segment), off sets the
+    virtual's max brightness to 0 and on puts back the brightness it had. The slice keeps sending, in black: LedFx
+    only sends to a shared device when its first virtual updates, so a preview-only first slice would stop the
+    whole device. To let a WLED segment show its own effect under a black slice, give LedFx its own WLED segment
+    covering the strip, blended with Add, and set it as the main segment with "Use main segment only" on.
 
 ## Requirements
 * LedFx version >= [0.10.7](https://github.com/LedFx/LedFx/releases/tag/v0.10.7)

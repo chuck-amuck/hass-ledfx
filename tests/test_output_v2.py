@@ -66,11 +66,21 @@ def _mock_config(mock_client, brightness: float | None) -> None:
     mock_client.return_value.config = AsyncMock(return_value=config)
 
 
-def _mock_virtuals(mock_client, preview_only: dict[str, bool]) -> None:
+def _mock_virtuals(
+    mock_client,
+    preview_only: dict[str, bool],
+    slices: dict[str, float] | None = None,
+) -> None:
+    """Mock virtuals; `slices` makes virtuals slices (is_device false) with that max_brightness."""
+
     virtuals: dict = _fixture("virtuals_data.json")
 
     for code, value in preview_only.items():
         virtuals["virtuals"][code]["config"]["preview_only"] = value
+
+    for code, brightness in (slices or {}).items():
+        virtuals["virtuals"][code]["is_device"] = False
+        virtuals["virtuals"][code]["config"]["max_brightness"] = brightness
 
     mock_client.return_value.virtuals = AsyncMock(return_value=virtuals)
 
@@ -211,3 +221,61 @@ async def test_output(hass: HomeAssistant) -> None:
                 blocking=True,
             )
         assert hass.states.get(OUTPUT).state == STATE_OFF
+
+
+@pytest.mark.asyncio
+async def test_output_slice(hass: HomeAssistant) -> None:
+    """A slice of a shared device keeps sending: Output switches max_brightness."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_virtuals(
+            mock_client, {"wled": False, "wled-1": False}, {"wled": 0.6, "wled-1": 0}
+        )
+        update = mock_client.return_value.update_virtual_config = AsyncMock(
+            return_value={"status": "success"}
+        )
+        blank = mock_client.return_value.force_color = AsyncMock(
+            return_value={"status": "success"}
+        )
+
+        await _setup(hass)
+
+        assert hass.states.get(OUTPUT).state == STATE_ON
+        # A slice at max_brightness 0 is off even though it isn't preview_only.
+        assert hass.states.get(OUTPUT_2).state == STATE_OFF
+
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+        update.assert_awaited_once_with(
+            "wled", {"preview_only": False, "max_brightness": 0}
+        )
+        blank.assert_not_awaited()
+        assert hass.states.get(OUTPUT).state == STATE_OFF
+
+        # On again restores the brightness it had before it was turned off.
+        update.reset_mock()
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+        update.assert_awaited_once_with(
+            "wled", {"preview_only": False, "max_brightness": 0.6}
+        )
+        assert hass.states.get(OUTPUT).state == STATE_ON
+
+        # A slice already at 0 has no remembered brightness: it gets full.
+        update.reset_mock()
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT_2}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+        update.assert_awaited_once_with(
+            "wled-1", {"preview_only": False, "max_brightness": 1.0}
+        )
+        assert hass.states.get(OUTPUT_2).state == STATE_ON

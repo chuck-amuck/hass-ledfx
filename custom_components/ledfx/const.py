@@ -110,6 +110,8 @@ ATTR_GLOBAL_BRIGHTNESS_NAME: Final = "Brightness"
 ATTR_OUTPUT: Final = "output"
 ATTR_OUTPUT_NAME: Final = "Output"
 ATTR_PREVIEW_ONLY: Final = "preview_only"
+ATTR_MAX_BRIGHTNESS: Final = "max_brightness"
+ATTR_IS_DEVICE: Final = "is_device"
 # A sensor's extra state attributes are read from data[f"{key}{suffix}"].
 ATTR_ATTRIBUTES_SUFFIX: Final = "_attributes"
 
