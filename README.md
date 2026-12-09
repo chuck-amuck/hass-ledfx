@@ -27,6 +27,9 @@ integration repository to install them.
 - The LedFx device shows LedFx's version instead of its config-file version, and buttons of scenes deleted in
   LedFx are removed.
 - Scene names keep apostrophes and short words as written ("New Year's Eve", "Fourth of July").
+- A Brightness number (0–100 %) sets LedFx's global brightness, which scales everything LedFx sends.
+- Each virtual gets an Output switch. Off keeps LedFx rendering the effect but stops it reaching the LEDs
+  (LedFx's "preview only"). Scenes and playlists leave it alone, so an area stays off while they change.
 
 ## Requirements
 * LedFx version >= [0.10.7](https://github.com/LedFx/LedFx/releases/tag/v0.10.7)

@@ -100,6 +100,16 @@ ATTR_CURRENT_SCENE: Final = "current_scene"
 ATTR_CURRENT_SCENE_NAME: Final = "Current scene"
 ATTR_NEXT_SCENE_CHANGE: Final = "next_scene_change"
 ATTR_NEXT_SCENE_CHANGE_NAME: Final = "Next scene change"
+"""Global brightness and area output (LedFx 2.x)"""
+# LedFx's global_brightness (0-1) scales every frame it sends.
+ATTR_GLOBAL_BRIGHTNESS: Final = "global_brightness"
+ATTR_GLOBAL_BRIGHTNESS_NAME: Final = "Brightness"
+# An area's Output switch is the inverse of its virtual's preview_only flag: with
+# preview_only set, LedFx keeps rendering the effect but sends nothing to the LEDs.
+# Scenes and playlists turn virtuals back on but leave preview_only alone.
+ATTR_OUTPUT: Final = "output"
+ATTR_OUTPUT_NAME: Final = "Output"
+ATTR_PREVIEW_ONLY: Final = "preview_only"
 # A sensor's extra state attributes are read from data[f"{key}{suffix}"].
 ATTR_ATTRIBUTES_SUFFIX: Final = "_attributes"
 

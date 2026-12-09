@@ -7,6 +7,7 @@ import logging
 from homeassistant.components.number import ENTITY_ID_FORMAT, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -14,6 +15,7 @@ from .const import (
     ATTR_DEVICE,
     ATTR_FIELD_EFFECTS,
     ATTR_FIELD_TYPE,
+    ATTR_GLOBAL_BRIGHTNESS,
     ATTR_LIGHT_EFFECT,
     ATTR_LIGHT_EFFECT_CONFIG,
     ATTR_LIGHT_STATE,
@@ -23,6 +25,7 @@ from .const import (
 )
 from .entity import LedFxEntity
 from .enum import ActionType
+from .exceptions import LedFxError
 from .helper import generate_entity_id
 from .updater import LedFxEntityDescription, LedFxUpdater, async_get_updater
 
@@ -55,7 +58,9 @@ async def async_setup_entry(
         async_add_entities(
             [
                 LedFxNumber(
-                    f"{config_entry.entry_id}-{entity.device_code}-{entity.description.key}",
+                    f"{config_entry.entry_id}-{entity.description.key}"
+                    if entity.type == ActionType.GLOBAL_BRIGHTNESS
+                    else f"{config_entry.entry_id}-{entity.device_code}-{entity.description.key}",
                     entity,
                     updater,
                 )
@@ -97,6 +102,15 @@ class LedFxNumber(LedFxEntity, NumberEntity):
         self._attr_available: bool = True
         self._attr_mode = NumberMode.SLIDER
 
+        if entity.type == ActionType.GLOBAL_BRIGHTNESS:
+            # LedFx-wide brightness, on the LedFx device itself.
+            self.entity_id = generate_entity_id(ENTITY_ID_FORMAT, "brightness")
+            self._attr_native_value, self._attr_available = (
+                self._global_brightness_state()
+            )
+
+            return
+
         self._attr_device_code = entity.device_code
 
         self.entity_id = generate_entity_id(
@@ -128,8 +142,37 @@ class LedFxNumber(LedFxEntity, NumberEntity):
         if entity.description.key in NUMBER_ICONS:
             self._attr_icon = NUMBER_ICONS[entity.description.key]
 
+    def _global_brightness_state(self) -> tuple[int | None, bool]:
+        """Global brightness as a percentage, and whether LedFx reports it.
+
+        :return tuple[int | None, bool]: value, is_available
+        """
+
+        value: float | None = self._updater.data.get(ATTR_GLOBAL_BRIGHTNESS)
+
+        return (
+            None if value is None else round(value * 100),
+            bool(self._updater.data.get(ATTR_STATE, False) and value is not None),
+        )
+
     def _handle_coordinator_update(self) -> None:
         """Update state."""
+
+        if self._type == ActionType.GLOBAL_BRIGHTNESS:
+            value, is_available = self._global_brightness_state()
+
+            if (
+                self._attr_native_value == value
+                and self._attr_available == is_available
+            ):
+                return
+
+            self._attr_native_value = value
+            self._attr_available = is_available
+
+            self.async_write_ha_state()
+
+            return
 
         value: float | int = self._updater.data.get(
             f"{self._attr_device_code}_{ATTR_LIGHT_EFFECT_CONFIG}", {}
@@ -163,6 +206,23 @@ class LedFxNumber(LedFxEntity, NumberEntity):
 
         :param  value: float: Value
         """
+
+        if self._type == ActionType.GLOBAL_BRIGHTNESS:
+            brightness: float = round(value / 100, 2)
+
+            try:
+                await self._updater.client.update_config(
+                    {ATTR_GLOBAL_BRIGHTNESS: brightness}
+                )
+            except LedFxError as _e:
+                raise HomeAssistantError("LedFx did not change its brightness") from _e
+
+            self._updater.data[ATTR_GLOBAL_BRIGHTNESS] = brightness
+            self._attr_native_value = round(value)
+
+            self.async_write_ha_state()
+
+            return
 
         if action := getattr(self, f"_{ActionType.DEVICE}_set_native_value"):
             await action(value)

@@ -333,6 +333,27 @@ class LedFxClient:
             "scenes", Method.PUT, {"action": "activate", "id": scene_id}
         )
 
+    async def update_config(self, config: dict) -> dict:
+        """Update part of LedFx's core config, e.g. global_brightness.
+
+        :param config: dict: keys to change
+        :return dict: dict with api data.
+        """
+
+        return await self.request("config", Method.PUT, config)
+
+    async def update_virtual_config(self, virtual_id: str, config: dict) -> dict:
+        """Update part of a virtual's config; LedFx merges it into the rest.
+
+        :param virtual_id: str: virtual id
+        :param config: dict: keys to change
+        :return dict: dict with api data.
+        """
+
+        return await self.request(
+            "virtuals", Method.POST, {"id": virtual_id, "config": config}
+        )
+
     def _debug(self, message: str, url: str, content: Any, path: str) -> None:
         """Debug log
 

@@ -21,6 +21,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntityDescription
 from homeassistant.components.text import TextEntityDescription
+from homeassistant.const import PERCENTAGE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import event
@@ -39,6 +40,11 @@ from .client import LedFxClient
 from .const import (
     ATTR_ATTRIBUTES_SUFFIX,
     ATTR_CURRENT_SCENE,
+    ATTR_GLOBAL_BRIGHTNESS,
+    ATTR_GLOBAL_BRIGHTNESS_NAME,
+    ATTR_OUTPUT,
+    ATTR_OUTPUT_NAME,
+    ATTR_PREVIEW_ONLY,
     ATTR_CURRENT_SCENE_NAME,
     ATTR_DEVICE_SW_VERSION,
     ATTR_NEXT_SCENE_CHANGE,
@@ -685,6 +691,11 @@ class LedFxUpdater(DataUpdateCoordinator):
                             self.hass, SIGNAL_NEW_SENSOR, self.sensors[code]
                         )
 
+        if ATTR_GLOBAL_BRIGHTNESS in response:
+            data[ATTR_GLOBAL_BRIGHTNESS] = float(response[ATTR_GLOBAL_BRIGHTNESS])
+
+            self._add_global_brightness_entity()
+
         if "ledfx_presets" in response and response["ledfx_presets"]:
             data[ATTR_LIGHT_DEFAULT_PRESETS] = {
                 effect: sorted(list(presets.keys()))
@@ -696,6 +707,70 @@ class LedFxUpdater(DataUpdateCoordinator):
                 effect: sorted(list(presets.keys()))
                 for effect, presets in response["user_presets"].items()
             }
+
+    def _add_global_brightness_entity(self) -> None:
+        """Register the global brightness number once."""
+
+        if ATTR_GLOBAL_BRIGHTNESS in self.numbers:
+            return
+
+        self.numbers[ATTR_GLOBAL_BRIGHTNESS] = LedFxEntityDescription(
+            description=NumberEntityDescription(
+                key=ATTR_GLOBAL_BRIGHTNESS,
+                name=ATTR_GLOBAL_BRIGHTNESS_NAME,
+                icon="mdi:brightness-6",
+                native_min_value=0,
+                native_max_value=100,
+                native_step=1,
+                native_unit_of_measurement=PERCENTAGE,
+                entity_registry_enabled_default=True,
+            ),
+            type=ActionType.GLOBAL_BRIGHTNESS,
+            device_info=self.device_info,
+        )
+
+        if self.new_number_callback:
+            async_dispatcher_send(
+                self.hass, SIGNAL_NEW_NUMBER, self.numbers[ATTR_GLOBAL_BRIGHTNESS]
+            )
+
+    def _add_output_entity(
+        self, data: dict, code: str, config: dict, device_info: DeviceInfo
+    ) -> None:
+        """Track a virtual's output (not preview_only) and register its switch.
+
+        :param data: dict
+        :param code: str: Device code
+        :param config: dict: Virtual config
+        :param device_info: DeviceInfo: Device Info object
+        """
+
+        if ATTR_PREVIEW_ONLY not in config:
+            return
+
+        data[f"{code}_{ATTR_OUTPUT}"] = not config[ATTR_PREVIEW_ONLY]
+
+        field_key: str = f"{code}_{ATTR_OUTPUT}"
+        if field_key in self.switches:
+            return
+
+        self.switches[field_key] = LedFxEntityDescription(
+            description=SwitchEntityDescription(
+                key=ATTR_OUTPUT,
+                name=ATTR_OUTPUT_NAME,
+                icon="mdi:led-strip-variant",
+                device_class=SwitchDeviceClass.SWITCH,
+                entity_registry_enabled_default=True,
+            ),
+            type=ActionType.OUTPUT,
+            device_info=device_info,
+            device_code=code,
+        )
+
+        if self.new_switch_callback:
+            async_dispatcher_send(
+                self.hass, SIGNAL_NEW_SWITCH, self.switches[field_key]
+            )
 
     async def _async_prepare_devices(self, data: dict) -> None:
         """Prepare devices.
@@ -795,6 +870,7 @@ class LedFxUpdater(DataUpdateCoordinator):
             )
 
             self._prepare_device_fields(code, device_info)
+            self._add_output_entity(data, code, device_config, device_info)
 
             for select_key, select_name, select_icon, select_type in (
                 (

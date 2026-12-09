@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.components.switch import ENTITY_ID_FORMAT, SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -18,8 +19,10 @@ from .const import (
     ATTR_LIGHT_EFFECT,
     ATTR_LIGHT_EFFECT_CONFIG,
     ATTR_LIGHT_STATE,
+    ATTR_OUTPUT,
     ATTR_PLAYLIST_ACTIVE,
     ATTR_PLAYLIST_PLAYING,
+    ATTR_PREVIEW_ONLY,
     ATTR_STATE,
     SIGNAL_NEW_SWITCH,
     SWITCH_ICONS,
@@ -119,6 +122,12 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
             f"{entity.device_code}_{entity.description.key}",
         )
 
+        if entity.type == ActionType.OUTPUT:
+            # Whether LedFx sends this area's effect to its LEDs.
+            self._attr_is_on, self._attr_available = self._output_state()
+
+            return
+
         self._attr_is_on = bool(
             updater.data.get(
                 f"{entity.device_code}_{ATTR_LIGHT_EFFECT_CONFIG}", {}
@@ -157,11 +166,29 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
             and self._updater.data.get(ATTR_PLAYLIST_ACTIVE)
         )
 
+    def _output_state(self) -> tuple[bool, bool]:
+        """Output switch state: on while the virtual isn't preview-only.
+
+        :return tuple[bool, bool]: is_on, is_available
+        """
+
+        is_on: bool | None = self._updater.data.get(
+            f"{self._attr_device_code}_{ATTR_OUTPUT}"
+        )
+
+        return bool(is_on), bool(
+            self._updater.data.get(ATTR_STATE, False) and is_on is not None
+        )
+
     def _handle_coordinator_update(self) -> None:
         """Update state."""
 
-        if self._type == ActionType.PLAYLIST:
-            is_on, is_available = self._playlist_state()
+        if self._type in (ActionType.PLAYLIST, ActionType.OUTPUT):
+            is_on, is_available = (
+                self._playlist_state()
+                if self._type == ActionType.PLAYLIST
+                else self._output_state()
+            )
 
             if self._attr_is_on == is_on and self._attr_available == is_available:
                 return
@@ -213,6 +240,26 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
 
         await self._updater.async_request_refresh()
 
+    async def _output_toggle(self, state: bool) -> None:
+        """Send the area's effect to its LEDs (on) or only render it (off).
+
+        :param state: bool: State
+        """
+
+        try:
+            await self._updater.client.update_virtual_config(
+                self._attr_device_code, {ATTR_PREVIEW_ONLY: not state}
+            )
+        except LedFxError as _e:
+            raise HomeAssistantError(
+                f"LedFx did not turn {self.name} {'on' if state else 'off'}"
+            ) from _e
+
+        self._updater.data[f"{self._attr_device_code}_{ATTR_OUTPUT}"] = state
+        self._attr_is_on = state
+
+        self.async_write_ha_state()
+
     async def _device_toggle(self, state: bool) -> None:
         """Device input
 
@@ -232,6 +279,11 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
 
             return
 
+        if self._type == ActionType.OUTPUT:
+            await self._output_toggle(True)
+
+            return
+
         if action := getattr(self, f"_{ActionType.DEVICE}_toggle"):
             await action(True)
 
@@ -247,6 +299,11 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
 
         if self._type == ActionType.PLAYLIST:
             await self._playlist_toggle(False)
+
+            return
+
+        if self._type == ActionType.OUTPUT:
+            await self._output_toggle(False)
 
             return
 

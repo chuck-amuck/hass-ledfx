@@ -32,6 +32,8 @@ class ActionType(StrEnum):
     PLAYLIST = "playlist"
     PLAYLIST_NEXT = "playlist_next"
     PLAYLIST_PREVIOUS = "playlist_previous"
+    GLOBAL_BRIGHTNESS = "global_brightness"
+    OUTPUT = "output"
 
 
 class EffectCategory(StrEnum):
