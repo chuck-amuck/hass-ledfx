@@ -17,12 +17,16 @@ from homeassistant.const import (
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
+    STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.httpx_client import get_async_client
 from httpx import Request
-from pytest_homeassistant_custom_component.common import load_fixture
+from pytest_homeassistant_custom_component.common import (
+    load_fixture,
+    mock_restore_cache,
+)
 from pytest_httpx import HTTPXMock
 
 from custom_components.ledfx.client import LedFxClient
@@ -175,7 +179,7 @@ async def test_no_brightness(hass: HomeAssistant) -> None:
 
 @pytest.mark.asyncio
 async def test_output(hass: HomeAssistant) -> None:
-    """Each virtual's Output switch is the inverse of preview_only and sets it."""
+    """A whole-device virtual's Output switch is the inverse of preview_only."""
 
     with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
         await async_mock_client_2(mock_client)
@@ -279,3 +283,164 @@ async def test_output_slice(hass: HomeAssistant) -> None:
             "wled-1", {"preview_only": False, "max_brightness": 1.0}
         )
         assert hass.states.get(OUTPUT_2).state == STATE_ON
+
+        # The slice's remembered brightness is shown on the switch.
+        assert hass.states.get(OUTPUT).attributes["on_max_brightness"] == 0.6
+
+
+@pytest.mark.asyncio
+async def test_output_slice_keeps_its_brightness(hass: HomeAssistant) -> None:
+    """On leaves a slice above 0 at its own brightness, preview_only or not."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_virtuals(
+            mock_client, {"wled": False, "wled-1": True}, {"wled": 0.5, "wled-1": 0.5}
+        )
+        update = mock_client.return_value.update_virtual_config = AsyncMock(
+            return_value={"status": "success"}
+        )
+
+        updater = await _setup(hass)
+
+        # Already on at 0.5: on changes nothing about its brightness.
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        update.assert_awaited_once_with("wled", {"preview_only": False})
+
+        # preview_only with 0.5: on clears preview_only and keeps 0.5.
+        update.reset_mock()
+        assert hass.states.get(OUTPUT_2).state == STATE_OFF
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT_2}, blocking=True
+        )
+        update.assert_awaited_once_with("wled-1", {"preview_only": False})
+        assert hass.states.get(OUTPUT_2).state == STATE_ON
+        assert updater.data["wled-1_config"]["preview_only"] is False
+
+        # Brightness changed in LedFx to 0.3, then off and on: 0.3 comes back.
+        _mock_virtuals(mock_client, {"wled": False}, {"wled": 0.3})
+        await updater.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(OUTPUT).attributes["on_max_brightness"] == 0.3
+
+        update.reset_mock()
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        assert updater.data["wled_config"]["max_brightness"] == 0
+
+        # A poll that sees 0 keeps it off and keeps the remembered value.
+        _mock_virtuals(mock_client, {"wled": False}, {"wled": 0})
+        await updater.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(OUTPUT).state == STATE_OFF
+        assert hass.states.get(OUTPUT).attributes["on_max_brightness"] == 0.3
+
+        update.reset_mock()
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        update.assert_awaited_once_with(
+            "wled", {"preview_only": False, "max_brightness": 0.3}
+        )
+
+
+@pytest.mark.asyncio
+async def test_output_slice_restores_brightness(hass: HomeAssistant) -> None:
+    """A slice that was off over a restart gets its remembered brightness back."""
+
+    mock_restore_cache(hass, [State(OUTPUT, STATE_OFF, {"on_max_brightness": 0.4})])
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_virtuals(mock_client, {"wled": False}, {"wled": 0})
+        update = mock_client.return_value.update_virtual_config = AsyncMock(
+            return_value={"status": "success"}
+        )
+
+        await _setup(hass)
+
+        assert hass.states.get(OUTPUT).attributes["on_max_brightness"] == 0.4
+
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        update.assert_awaited_once_with(
+            "wled", {"preview_only": False, "max_brightness": 0.4}
+        )
+
+
+@pytest.mark.asyncio
+async def test_output_removed_virtual(hass: HomeAssistant) -> None:
+    """A virtual removed in LedFx leaves its Output switch unavailable."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_virtuals(mock_client, {"wled": False, "wled-1": False})
+
+        updater = await _setup(hass)
+        assert hass.states.get(OUTPUT_2).state == STATE_ON
+
+        virtuals: dict = _fixture("virtuals_data.json")
+        del virtuals["virtuals"]["wled-1"]
+        mock_client.return_value.virtuals = AsyncMock(return_value=virtuals)
+
+        await updater.async_refresh()
+        await hass.async_block_till_done()
+
+        assert hass.states.get(OUTPUT_2).state == STATE_UNAVAILABLE
+        assert hass.states.get(OUTPUT).state == STATE_ON
+
+
+@pytest.mark.asyncio
+async def test_output_blank_fails(hass: HomeAssistant) -> None:
+    """A failed blank after off still leaves the whole-device switch off."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_virtuals(mock_client, {"wled": False})
+        mock_client.return_value.update_virtual_config = AsyncMock(
+            return_value={"status": "success"}
+        )
+        mock_client.return_value.force_color = AsyncMock(
+            side_effect=LedFxRequestError("Request error")
+        )
+
+        await _setup(hass)
+
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+
+        assert hass.states.get(OUTPUT).state == STATE_OFF
+
+
+@pytest.mark.asyncio
+async def test_output_older_ledfx(hass: HomeAssistant) -> None:
+    """No is_device means a whole device; no preview_only means no switch."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+
+        virtuals: dict = _fixture("virtuals_data.json")
+        del virtuals["virtuals"]["wled"]["is_device"]
+        del virtuals["virtuals"]["wled-1"]["config"]["preview_only"]
+        mock_client.return_value.virtuals = AsyncMock(return_value=virtuals)
+        update = mock_client.return_value.update_virtual_config = AsyncMock(
+            return_value={"status": "success"}
+        )
+        mock_client.return_value.force_color = AsyncMock(
+            return_value={"status": "success"}
+        )
+
+        await _setup(hass)
+
+        assert hass.states.get(OUTPUT_2) is None
+        assert "on_max_brightness" not in hass.states.get(OUTPUT).attributes
+
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        update.assert_awaited_once_with("wled", {"preview_only": True})

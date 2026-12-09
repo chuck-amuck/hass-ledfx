@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     ATTR_DEVICE,
@@ -21,6 +22,7 @@ from .const import (
     ATTR_LIGHT_EFFECT,
     ATTR_LIGHT_EFFECT_CONFIG,
     ATTR_LIGHT_STATE,
+    ATTR_ON_MAX_BRIGHTNESS,
     ATTR_OUTPUT,
     ATTR_PLAYLIST_ACTIVE,
     ATTR_PLAYLIST_PLAYING,
@@ -82,7 +84,7 @@ async def async_setup_entry(
 
 
 # pylint: disable=too-many-ancestors
-class LedFxSwitch(LedFxEntity, SwitchEntity):
+class LedFxSwitch(LedFxEntity, SwitchEntity, RestoreEntity):
     """LedFx switch entry."""
 
     _type: ActionType
@@ -127,6 +129,7 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
         if entity.type == ActionType.OUTPUT:
             # Whether LedFx sends this area's effect to its LEDs.
             self._attr_is_on, self._attr_available = self._output_state()
+            self._attr_extra_state_attributes = self._output_attributes()
 
             return
 
@@ -169,7 +172,8 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
         )
 
     def _output_state(self) -> tuple[bool, bool]:
-        """Output switch state: on while the virtual isn't preview-only.
+        """Output switch state: see LedFxUpdater._add_output_entity. Unavailable
+        while LedFx is unreachable or the virtual is gone.
 
         :return tuple[bool, bool]: is_on, is_available
         """
@@ -182,6 +186,45 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
             self._updater.data.get(ATTR_STATE, False) and is_on is not None
         )
 
+    def _output_attributes(self) -> dict | None:
+        """A slice's Output attributes: the max_brightness that on puts back.
+
+        :return dict | None: Attributes
+        """
+
+        code: str = self._attr_device_code
+
+        if not self._updater.data.get(f"{code}_{ATTR_OUTPUT}_slice"):
+            return None
+
+        return {
+            ATTR_ON_MAX_BRIGHTNESS: self._updater.output_brightness.get(code, 1.0)
+        }
+
+    async def async_added_to_hass(self) -> None:
+        """Restore a slice's remembered brightness after a restart or reload."""
+
+        await super().async_added_to_hass()
+
+        code: str | None = self._attr_device_code
+
+        if (
+            self._type != ActionType.OUTPUT
+            or code in self._updater.output_brightness
+            or (last := await self.async_get_last_state()) is None
+        ):
+            return
+
+        try:
+            value = float(last.attributes.get(ATTR_ON_MAX_BRIGHTNESS))
+        except (TypeError, ValueError):
+            return
+
+        if 0 < value <= 1:
+            self._updater.output_brightness[code] = value
+            self._attr_extra_state_attributes = self._output_attributes()
+            self.async_write_ha_state()
+
     def _handle_coordinator_update(self) -> None:
         """Update state."""
 
@@ -191,12 +234,23 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
                 if self._type == ActionType.PLAYLIST
                 else self._output_state()
             )
+            current: dict | None = getattr(self, "_attr_extra_state_attributes", None)
+            attributes: dict | None = (
+                self._output_attributes()
+                if self._type == ActionType.OUTPUT
+                else current
+            )
 
-            if self._attr_is_on == is_on and self._attr_available == is_available:
+            if (
+                self._attr_is_on == is_on
+                and self._attr_available == is_available
+                and current == attributes
+            ):
                 return
 
             self._attr_is_on = is_on
             self._attr_available = is_available
+            self._attr_extra_state_attributes = attributes
 
             self.async_write_ha_state()
 
@@ -254,24 +308,24 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
 
         code: str = self._attr_device_code
         is_slice: bool = bool(self._updater.data.get(f"{code}_{ATTR_OUTPUT}_slice"))
+        cached: dict = self._updater.data.get(f"{code}_{ATTR_LIGHT_CONFIG}", {})
         config: dict = {ATTR_PREVIEW_ONLY: not state}
 
         if is_slice:
-            current: float = float(
-                self._updater.data.get(f"{code}_{ATTR_LIGHT_CONFIG}", {}).get(
-                    ATTR_MAX_BRIGHTNESS, 1
+            current: float = float(cached.get(ATTR_MAX_BRIGHTNESS, 1))
+            config = {ATTR_PREVIEW_ONLY: False}
+
+            if not state:
+                if current > 0:
+                    self._updater.output_brightness[code] = current
+
+                config[ATTR_MAX_BRIGHTNESS] = 0
+            elif current <= 0:
+                # Only a slice at 0 needs its brightness back; one already
+                # above 0 keeps the value it has.
+                config[ATTR_MAX_BRIGHTNESS] = self._updater.output_brightness.get(
+                    code, 1.0
                 )
-            )
-
-            if not state and current > 0:
-                self._updater.output_brightness[code] = current
-
-            config = {
-                ATTR_PREVIEW_ONLY: False,
-                ATTR_MAX_BRIGHTNESS: self._updater.output_brightness.get(code, 1.0)
-                if state
-                else 0,
-            }
 
         try:
             await self._updater.client.update_virtual_config(code, config)
@@ -291,8 +345,11 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
             except LedFxError as _e:
                 _LOGGER.warning("Could not blank %s: %r", self._attr_device_code, _e)
 
+        # Keep the cached virtual config in step until the next poll.
+        cached.update(config)
         self._updater.data[f"{self._attr_device_code}_{ATTR_OUTPUT}"] = state
         self._attr_is_on = state
+        self._attr_extra_state_attributes = self._output_attributes()
 
         self.async_write_ha_state()
 

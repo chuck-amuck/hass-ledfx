@@ -761,10 +761,15 @@ class LedFxUpdater(DataUpdateCoordinator):
             return
 
         is_slice: bool = not virtual.get(ATTR_IS_DEVICE, True)
+        brightness: float = float(config.get(ATTR_MAX_BRIGHTNESS, 1))
         data[f"{code}_{ATTR_OUTPUT}_slice"] = is_slice
         data[f"{code}_{ATTR_OUTPUT}"] = not config[ATTR_PREVIEW_ONLY] and (
-            not is_slice or float(config.get(ATTR_MAX_BRIGHTNESS, 1)) > 0
+            not is_slice or brightness > 0
         )
+
+        if is_slice and brightness > 0:
+            # What Output on puts back after off, including a value set in LedFx.
+            self.output_brightness[code] = brightness
 
         field_key: str = f"{code}_{ATTR_OUTPUT}"
         if field_key in self.switches:
@@ -807,7 +812,19 @@ class LedFxUpdater(DataUpdateCoordinator):
         v_response: dict = await self.client.virtuals()
         self._virtuals_response = v_response
 
-        if "virtuals" in v_response and v_response["virtuals"]:
+        if "virtuals" not in v_response:  # pragma: no cover
+            return
+
+        # A virtual removed in LedFx: its Output switch goes unavailable instead
+        # of keeping its last state (it comes back if the virtual does).
+        for field_key, switch in self.switches.items():
+            if (
+                switch.type == ActionType.OUTPUT
+                and switch.device_code not in (v_response["virtuals"] or {})
+            ):
+                data.pop(field_key, None)
+
+        if v_response["virtuals"]:
             devices: dict = {}
             for key, virtual in v_response["virtuals"].items():
                 devices[key] = virtual

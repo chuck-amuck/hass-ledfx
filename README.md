@@ -27,15 +27,21 @@ integration repository to install them.
 - The LedFx device shows LedFx's version instead of its config-file version, and buttons of scenes deleted in
   LedFx are removed.
 - Scene names keep apostrophes and short words as written ("New Year's Eve", "Fourth of July").
-- A Brightness number (0–100 %) sets LedFx's global brightness, which scales everything LedFx sends.
+- A Brightness number (0–100 %) sets LedFx's global brightness, which scales everything LedFx sends. It applies
+  at once; a change made in LedFx's own UI shows in Home Assistant within 10 minutes (with the config refresh).
 - Each virtual gets an Output switch. Scenes and playlists leave it alone, so an area stays off while they change.
   - For a virtual that is a whole device, off keeps LedFx rendering the effect but stops it reaching the LEDs
     (LedFx's "preview only") and blanks it once, so the device can show its own effects again.
   - For a slice of a device (a virtual that isn't the device itself, such as one WLED segment), off sets the
-    virtual's max brightness to 0 and on puts back the brightness it had. The slice keeps sending, in black: LedFx
-    only sends to a shared device when its first virtual updates, so a preview-only first slice would stop the
-    whole device. To let a WLED segment show its own effect under a black slice, give LedFx its own WLED segment
-    covering the strip, blended with Add, and set it as the main segment with "Use main segment only" on.
+    virtual's max brightness to 0, and on from 0 puts back the last brightness above 0 (shown as the switch's
+    `on_max_brightness`, kept across restarts); a slice already above 0 keeps its brightness. The slice keeps
+    sending, in black: LedFx only sends to a shared device when its first virtual updates, so a preview-only
+    first slice would stop the whole device. To let a WLED segment show its own effect under a black slice, give
+    LedFx its own WLED segment covering the strip, blended with Add, and set it as the main segment with "Use
+    main segment only" on.
+  - A whole-device virtual whose device also has slices is treated as a whole device. If it plays alongside the
+    slices and is turned off, the slices on that device can stop updating; play one or the other.
+  - A virtual deleted in LedFx leaves its Output switch unavailable.
 
 ## Requirements
 * LedFx version >= [0.10.7](https://github.com/LedFx/LedFx/releases/tag/v0.10.7)

@@ -104,14 +104,18 @@ ATTR_NEXT_SCENE_CHANGE_NAME: Final = "Next scene change"
 # LedFx's global_brightness (0-1) scales every frame it sends.
 ATTR_GLOBAL_BRIGHTNESS: Final = "global_brightness"
 ATTR_GLOBAL_BRIGHTNESS_NAME: Final = "Brightness"
-# An area's Output switch is the inverse of its virtual's preview_only flag: with
-# preview_only set, LedFx keeps rendering the effect but sends nothing to the LEDs.
-# Scenes and playlists turn virtuals back on but leave preview_only alone.
+# An area's Output switch: for a whole device, the inverse of its virtual's
+# preview_only flag (LedFx keeps rendering but sends nothing to the LEDs); for a
+# slice of a shared device, max_brightness above 0 (the slice keeps sending, in
+# black, so the device's other slices keep updating). Scenes and playlists turn
+# virtuals back on but leave both settings alone.
 ATTR_OUTPUT: Final = "output"
 ATTR_OUTPUT_NAME: Final = "Output"
 ATTR_PREVIEW_ONLY: Final = "preview_only"
 ATTR_MAX_BRIGHTNESS: Final = "max_brightness"
 ATTR_IS_DEVICE: Final = "is_device"
+# A slice's Output switch attribute: the max_brightness that on puts back.
+ATTR_ON_MAX_BRIGHTNESS: Final = "on_max_brightness"
 # A sensor's extra state attributes are read from data[f"{key}{suffix}"].
 ATTR_ATTRIBUTES_SUFFIX: Final = "_attributes"
 
