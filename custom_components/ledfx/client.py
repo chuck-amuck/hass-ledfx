@@ -296,6 +296,32 @@ class LedFxClient:
 
         return await self.request("virtuals", Method.PUT)
 
+    async def playlists(self) -> dict:
+        """playlists method (LedFx 2.2+). The response has no status field.
+
+        :return dict: dict with api data.
+        """
+
+        return await self.request("playlists", validate_field="playlists")
+
+    async def playlist_action(
+        self, action: str, playlist_id: str | None = None
+    ) -> dict:
+        """Run a playlist action: start (needs an id), stop, pause, resume,
+        next, prev or state.
+
+        :param action: str: action
+        :param playlist_id: str | None: playlist id, for start
+        :return dict: dict with api data.
+        """
+
+        body: dict = {"action": action}
+
+        if playlist_id is not None:
+            body["id"] = playlist_id
+
+        return await self.request("playlists", Method.PUT, body)
+
     async def run_scene(self, scene_id: str) -> dict:
         """scenes run method.
 

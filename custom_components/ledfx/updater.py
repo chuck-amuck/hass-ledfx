@@ -9,14 +9,20 @@ from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any, Final
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
 from homeassistant.components.button import ButtonEntityDescription
 from homeassistant.components.light import LightEntityDescription
 from homeassistant.components.number import NumberEntityDescription
 from homeassistant.components.select import SelectEntityDescription
-from homeassistant.components.sensor import SensorEntityDescription, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntityDescription
 from homeassistant.components.text import TextEntityDescription
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import event
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -31,7 +37,26 @@ from httpx import USE_CLIENT_DEFAULT, codes
 
 from .client import LedFxClient
 from .const import (
+    ATTR_ATTRIBUTES_SUFFIX,
+    ATTR_CURRENT_SCENE,
+    ATTR_CURRENT_SCENE_NAME,
     ATTR_DEVICE_SW_VERSION,
+    ATTR_NEXT_SCENE_CHANGE,
+    ATTR_NEXT_SCENE_CHANGE_NAME,
+    ATTR_PLAYLIST_ACTIVE,
+    ATTR_PLAYLIST_NEXT,
+    ATTR_PLAYLIST_NEXT_NAME,
+    ATTR_PLAYLIST_OFF,
+    ATTR_PLAYLIST_PLAYING,
+    ATTR_PLAYLIST_PLAYING_NAME,
+    ATTR_PLAYLIST_PREVIOUS,
+    ATTR_PLAYLIST_PREVIOUS_NAME,
+    ATTR_SELECT_PLAYLIST,
+    ATTR_SELECT_PLAYLIST_NAME,
+    ATTR_SELECT_PLAYLIST_OPTIONS,
+    ATTR_SELECT_SCENE,
+    ATTR_SELECT_SCENE_NAME,
+    ATTR_SELECT_SCENE_OPTIONS,
     ATTR_FIELD,
     ATTR_FIELD_EFFECTS,
     ATTR_FIELD_OPTIONS,
@@ -78,11 +103,18 @@ PREPARE_METHODS_V1: Final = (
     "devices",
     "audio_devices",
     "scenes",
+    "playlists",
+    "playlist_state",
 )
 
 # Only these change from moment to moment; the rest are fetched on
 # STATIC_REFRESH_INTERVAL (or after a failure / a settings change from HA).
-DYNAMIC_METHODS: Final = ("devices",)
+# The playlist state is about 100-500 bytes, so polling it every scan is cheap.
+DYNAMIC_METHODS: Final = ("devices", "playlist_state")
+
+# The next-scene-change timestamp is recomputed from remaining_ms on every scan;
+# ignore drift below this so the sensor doesn't rewrite its state each poll.
+NEXT_CHANGE_TOLERANCE: Final = timedelta(seconds=3)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -348,9 +380,8 @@ class LedFxUpdater(DataUpdateCoordinator):
         :param data: dict
         """
 
-        if self.version != Version.V1:
-            return
-
+        # Runs after config on both API versions: on 2.x, config only gives the
+        # config-file version (e.g. 2.3.6), and this replaces it with LedFx's.
         response: dict = await self.client.info()
 
         if "version" in response:
@@ -951,26 +982,331 @@ class LedFxUpdater(DataUpdateCoordinator):
 
         response: dict = await self.client.scenes()
 
-        if "scenes" in response and response["scenes"]:
-            for code, scene in response["scenes"].items():
-                if code in self.buttons:
-                    continue
+        if "scenes" not in response:
+            return
 
-                self.buttons[code] = LedFxEntityDescription(
-                    description=ButtonEntityDescription(
-                        key=code,
-                        name=scene["name"].title() if "name" in scene else code,
-                        icon="mdi:image",
-                        entity_registry_enabled_default=True,
-                    ),
-                    type=ActionType.SCENE,
-                    device_info=self.device_info,
+        scenes: dict = response["scenes"] or {}
+
+        self._remove_stale_scene_buttons(scenes)
+
+        names: dict[str, str] = unique_names(
+            {code: scene_name(code, scene) for code, scene in scenes.items()}
+        )
+        data[ATTR_SELECT_SCENE_OPTIONS] = names
+
+        # Outside a playlist, the scene LedFx marks active is the current one.
+        # A playlist's scene comes from the playlist state instead.
+        if not data.get(ATTR_PLAYLIST_ACTIVE):
+            active: list = [
+                names[code] for code, scene in scenes.items() if scene.get("active")
+            ]
+
+            if active:
+                data[ATTR_SELECT_SCENE] = data[ATTR_CURRENT_SCENE] = active[0]
+
+        for code in scenes:
+            if code in self.buttons:
+                continue
+
+            self.buttons[code] = LedFxEntityDescription(
+                description=ButtonEntityDescription(
+                    key=code,
+                    name=names[code],
+                    icon="mdi:image",
+                    entity_registry_enabled_default=True,
+                ),
+                type=ActionType.SCENE,
+                device_info=self.device_info,
+            )
+
+            if self.new_button_callback:
+                async_dispatcher_send(self.hass, SIGNAL_NEW_BUTTON, self.buttons[code])
+
+        if names and ATTR_SELECT_SCENE not in self.selects:
+            self.selects[ATTR_SELECT_SCENE] = LedFxEntityDescription(
+                description=SelectEntityDescription(
+                    key=ATTR_SELECT_SCENE,
+                    name=ATTR_SELECT_SCENE_NAME,
+                    icon="mdi:palette",
+                    entity_registry_enabled_default=True,
+                ),
+                device_info=self.device_info,
+            )
+
+            if self.new_select_callback:
+                async_dispatcher_send(
+                    self.hass, SIGNAL_NEW_SELECT, self.selects[ATTR_SELECT_SCENE]
                 )
 
-                if self.new_button_callback:
-                    async_dispatcher_send(
-                        self.hass, SIGNAL_NEW_BUTTON, self.buttons[code]
-                    )
+    def _remove_stale_scene_buttons(self, scenes: dict) -> None:
+        """Remove the buttons of scenes that were deleted in LedFx.
+
+        :param scenes: dict: scenes LedFx reports now
+        """
+
+        stale: list = [
+            code
+            for code, button in self.buttons.items()
+            if button.type == ActionType.SCENE and code not in scenes
+        ]
+
+        if not stale:
+            return
+
+        entry_id: str | None = (
+            self.config_entry.entry_id
+            if getattr(self, "config_entry", None) is not None
+            else None
+        )
+        registry: er.EntityRegistry | None = (
+            er.async_get(self.hass) if self.hass is not None else None
+        )
+
+        for code in stale:
+            del self.buttons[code]
+
+            if registry is None or entry_id is None:
+                continue
+
+            # Matches the unique ID button.py gives scene buttons.
+            if entity_id := registry.async_get_entity_id(
+                BUTTON_DOMAIN, DOMAIN, f"{entry_id}-{code}"
+            ):
+                registry.async_remove(entity_id)
+
+    async def _async_prepare_playlists(self, data: dict) -> None:
+        """Prepare playlists (LedFx 2.2+).
+
+        An instance without playlists gets no playlist entities.
+
+        :param data: dict
+        """
+
+        if self.version != Version.V2:
+            return
+
+        try:
+            response: dict = await self.client.playlists()
+        except LedFxError as _e:
+            # Older LedFx has no /api/playlists. If LedFx is down instead, the
+            # config request before this one has already failed the update.
+            _LOGGER.debug("No playlists from LedFx: %r", _e)
+            data[ATTR_SELECT_PLAYLIST_OPTIONS] = {}
+
+            return
+
+        playlists: dict = response.get("playlists") or {}
+
+        data[ATTR_SELECT_PLAYLIST_OPTIONS] = {"": ATTR_PLAYLIST_OFF} | unique_names(
+            {
+                code: str(playlist.get("name") or code)
+                for code, playlist in playlists.items()
+            },
+            reserved={ATTR_PLAYLIST_OFF},
+        )
+
+        self._add_playlist_entities()
+
+    def _add_playlist_entities(self) -> None:
+        """Register the playlist entities once."""
+
+        if ATTR_SELECT_PLAYLIST in self.selects:
+            return
+
+        self.selects[ATTR_SELECT_PLAYLIST] = LedFxEntityDescription(
+            description=SelectEntityDescription(
+                key=ATTR_SELECT_PLAYLIST,
+                name=ATTR_SELECT_PLAYLIST_NAME,
+                icon="mdi:playlist-play",
+                entity_registry_enabled_default=True,
+            ),
+            device_info=self.device_info,
+        )
+
+        for key, name, icon, action in (
+            (
+                ATTR_PLAYLIST_NEXT,
+                ATTR_PLAYLIST_NEXT_NAME,
+                "mdi:skip-next",
+                ActionType.PLAYLIST_NEXT,
+            ),
+            (
+                ATTR_PLAYLIST_PREVIOUS,
+                ATTR_PLAYLIST_PREVIOUS_NAME,
+                "mdi:skip-previous",
+                ActionType.PLAYLIST_PREVIOUS,
+            ),
+        ):
+            self.buttons[key] = LedFxEntityDescription(
+                description=ButtonEntityDescription(
+                    key=key,
+                    name=name,
+                    icon=icon,
+                    entity_registry_enabled_default=True,
+                ),
+                type=action,
+                device_info=self.device_info,
+            )
+
+        self.switches[ATTR_PLAYLIST_PLAYING] = LedFxEntityDescription(
+            description=SwitchEntityDescription(
+                key=ATTR_PLAYLIST_PLAYING,
+                name=ATTR_PLAYLIST_PLAYING_NAME,
+                icon="mdi:play-pause",
+                device_class=SwitchDeviceClass.SWITCH,
+                entity_registry_enabled_default=True,
+            ),
+            type=ActionType.PLAYLIST,
+            device_info=self.device_info,
+        )
+
+        self.sensors[ATTR_CURRENT_SCENE] = LedFxEntityDescription(
+            description=SensorEntityDescription(
+                key=ATTR_CURRENT_SCENE,
+                name=ATTR_CURRENT_SCENE_NAME,
+                icon="mdi:image",
+                entity_registry_enabled_default=True,
+            ),
+            device_info=self.device_info,
+        )
+        self.sensors[ATTR_NEXT_SCENE_CHANGE] = LedFxEntityDescription(
+            description=SensorEntityDescription(
+                key=ATTR_NEXT_SCENE_CHANGE,
+                name=ATTR_NEXT_SCENE_CHANGE_NAME,
+                icon="mdi:timer-outline",
+                device_class=SensorDeviceClass.TIMESTAMP,
+                entity_registry_enabled_default=True,
+            ),
+            device_info=self.device_info,
+        )
+
+        for signal, callback_, entity in (
+            (
+                SIGNAL_NEW_SELECT,
+                self.new_select_callback,
+                self.selects[ATTR_SELECT_PLAYLIST],
+            ),
+            (SIGNAL_NEW_BUTTON, self.new_button_callback, self.buttons[ATTR_PLAYLIST_NEXT]),
+            (
+                SIGNAL_NEW_BUTTON,
+                self.new_button_callback,
+                self.buttons[ATTR_PLAYLIST_PREVIOUS],
+            ),
+            (
+                SIGNAL_NEW_SWITCH,
+                self.new_switch_callback,
+                self.switches[ATTR_PLAYLIST_PLAYING],
+            ),
+            (SIGNAL_NEW_SENSOR, self.new_sensor_callback, self.sensors[ATTR_CURRENT_SCENE]),
+            (
+                SIGNAL_NEW_SENSOR,
+                self.new_sensor_callback,
+                self.sensors[ATTR_NEXT_SCENE_CHANGE],
+            ),
+        ):
+            if callback_:
+                async_dispatcher_send(self.hass, signal, entity)
+
+    async def _async_prepare_playlist_state(self, data: dict) -> None:
+        """Prepare the running playlist's state.
+
+        :param data: dict
+        """
+
+        if self.version != Version.V2 or not data.get(ATTR_SELECT_PLAYLIST_OPTIONS):
+            return
+
+        try:
+            response: dict = await self.client.playlist_action("state")
+        except LedFxError as _e:
+            _LOGGER.debug("Playlist state error: %r", _e)
+
+            return
+
+        state: dict = (response.get("data") or {}).get("state") or {}
+        playlist_id: str | None = state.get("active_playlist")
+
+        if not playlist_id:
+            data[ATTR_SELECT_PLAYLIST] = ATTR_PLAYLIST_OFF
+            data[ATTR_PLAYLIST_ACTIVE] = False
+            data[ATTR_PLAYLIST_PLAYING] = False
+            data[ATTR_NEXT_SCENE_CHANGE] = None
+            data[f"{ATTR_CURRENT_SCENE}{ATTR_ATTRIBUTES_SUFFIX}"] = {
+                ATTR_SELECT_PLAYLIST: None
+            }
+
+            return
+
+        playlist_name: str = data[ATTR_SELECT_PLAYLIST_OPTIONS].get(
+            playlist_id, playlist_id
+        )
+        scene_id: str | None = state.get("scene_id")
+        scenes: list = state.get("scenes") or []
+        paused: bool = bool(state.get("paused"))
+
+        data[ATTR_SELECT_PLAYLIST] = playlist_name
+        data[ATTR_PLAYLIST_ACTIVE] = True
+        data[ATTR_PLAYLIST_PLAYING] = not paused
+
+        if scene_id:
+            data[ATTR_SELECT_SCENE] = data[ATTR_CURRENT_SCENE] = data.get(
+                ATTR_SELECT_SCENE_OPTIONS, {}
+            ).get(scene_id, scene_id)
+
+        data[f"{ATTR_CURRENT_SCENE}{ATTR_ATTRIBUTES_SUFFIX}"] = {
+            ATTR_SELECT_PLAYLIST: playlist_name,
+            "position": (int(state.get("index") or 0) % len(scenes)) + 1
+            if scenes
+            else None,
+            "count": len(scenes),
+            "mode": state.get("mode"),
+        }
+
+        remaining: Any = state.get("remaining_ms")
+
+        if paused or remaining is None:
+            data[ATTR_NEXT_SCENE_CHANGE] = None
+
+            return
+
+        next_change: datetime = (
+            utcnow() + timedelta(milliseconds=int(remaining))
+        ).replace(microsecond=0)
+        previous: datetime | None = data.get(ATTR_NEXT_SCENE_CHANGE)
+
+        if previous is None or abs(next_change - previous) > NEXT_CHANGE_TOLERANCE:
+            data[ATTR_NEXT_SCENE_CHANGE] = next_change
+
+
+def scene_name(code: str, scene: dict) -> str:
+    """Display name of a scene: its LedFx name, title-cased as the scene
+    buttons always were.
+
+    :param code: str: scene id
+    :param scene: dict: scene
+    :return str
+    """
+
+    return str(scene.get("name") or code).title()
+
+
+def unique_names(names: dict[str, str], reserved: set | None = None) -> dict[str, str]:
+    """Make display names unique so a select option maps back to one id.
+
+    :param names: dict: {id: name}
+    :param reserved: set | None: names already taken (e.g. "Off")
+    :return dict: {id: unique name}
+    """
+
+    taken: set = set(reserved or ())
+    result: dict[str, str] = {}
+
+    for code, name in names.items():
+        unique: str = name if name not in taken else f"{name} ({code})"
+        taken.add(unique)
+        result[code] = unique
+
+    return result
 
 
 @dataclass

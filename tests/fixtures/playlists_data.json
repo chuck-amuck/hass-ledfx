@@ -1,0 +1,25 @@
+{
+  "playlists": {
+    "chill": {
+      "default_duration_ms": 300000,
+      "id": "chill",
+      "items": [
+        {"duration_ms": 300000, "scene_id": "test"},
+        {"duration_ms": 300000, "scene_id": "test2"}
+      ],
+      "mode": "sequence",
+      "name": "Chill Evening",
+      "tags": [],
+      "timing": {"jitter": {"enabled": true, "factor_max": 1.2, "factor_min": 0.8}}
+    },
+    "off": {
+      "default_duration_ms": 30000,
+      "id": "off",
+      "items": [],
+      "mode": "shuffle",
+      "name": "Off",
+      "tags": [],
+      "timing": {"jitter": {"enabled": false, "factor_max": 1.0, "factor_min": 1.0}}
+    }
+  }
+}

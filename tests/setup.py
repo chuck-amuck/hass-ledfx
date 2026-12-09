@@ -121,6 +121,15 @@ async def async_mock_client_2(mock_client) -> None:
     mock_client.return_value.virtuals = AsyncMock(
         return_value=json.loads(load_fixture("virtuals_data.json"))
     )
+    mock_client.return_value.info = AsyncMock(
+        return_value=json.loads(load_fixture("info_data.json"))
+    )
+    mock_client.return_value.playlists = AsyncMock(
+        return_value=json.loads(load_fixture("playlists_data.json"))
+    )
+    mock_client.return_value.playlist_action = AsyncMock(
+        return_value=json.loads(load_fixture("playlist_state_idle_data.json"))
+    )
 
 
 def get_url(

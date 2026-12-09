@@ -29,6 +29,9 @@ class ActionType(StrEnum):
     DEVICE = "device"
     DEVICE_PRESET = "device_preset"
     DEVICE_EFFECT = "device_effect"
+    PLAYLIST = "playlist"
+    PLAYLIST_NEXT = "playlist_next"
+    PLAYLIST_PREVIOUS = "playlist_previous"
 
 
 class EffectCategory(StrEnum):

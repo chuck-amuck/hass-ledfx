@@ -1,0 +1,16 @@
+{
+  "status": "success",
+  "data": {
+    "state": {
+      "active_playlist": "chill",
+      "index": 0,
+      "paused": false,
+      "order": [0],
+      "scenes": ["test"],
+      "scene_id": "test",
+      "mode": "sequence",
+      "effective_duration_ms": 300000,
+      "remaining_ms": 120000
+    }
+  }
+}

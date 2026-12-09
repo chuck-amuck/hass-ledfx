@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import ATTR_STATE, SIGNAL_NEW_BUTTON
+from .const import ATTR_PLAYLIST_ACTIVE, ATTR_STATE, SIGNAL_NEW_BUTTON
 from .entity import LedFxEntity
 from .enum import ActionType
 from .updater import LedFxEntityDescription, LedFxUpdater, async_get_updater
@@ -84,11 +84,27 @@ class LedFxButton(LedFxEntity, ButtonEntity):
 
         self._attr_device_info = entity.device_info
         self._type = entity.type
+        self._attr_available = self._is_available()
+
+    def _is_available(self) -> bool:
+        """Playlist buttons work only while a playlist runs.
+
+        :return bool: Is available
+        """
+
+        is_available: bool = bool(self._updater.data.get(ATTR_STATE, False))
+
+        if self._type in (ActionType.PLAYLIST_NEXT, ActionType.PLAYLIST_PREVIOUS):
+            is_available = is_available and bool(
+                self._updater.data.get(ATTR_PLAYLIST_ACTIVE)
+            )
+
+        return is_available
 
     def _handle_coordinator_update(self) -> None:
         """Update state."""
 
-        is_available: bool = self._updater.data.get(ATTR_STATE, False)
+        is_available: bool = self._is_available()
 
         if self._attr_available == is_available:  # type: ignore
             return
@@ -101,6 +117,18 @@ class LedFxButton(LedFxEntity, ButtonEntity):
         """Press scene."""
 
         await self._updater.client.run_scene(self.entity_description.key)
+
+    async def _playlist_next_press(self) -> None:
+        """Skip to the playlist's next scene."""
+
+        await self._updater.client.playlist_action("next")
+        await self._updater.async_request_refresh()
+
+    async def _playlist_previous_press(self) -> None:
+        """Go back to the playlist's previous scene."""
+
+        await self._updater.client.playlist_action("prev")
+        await self._updater.async_request_refresh()
 
     async def async_press(self) -> None:
         """Async press action."""

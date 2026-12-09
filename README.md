@@ -8,7 +8,7 @@ Component for deep integration [LedFx](https://github.com/LedFx/LedFx) from [Hom
 ## About this fork
 
 This is a fork of [Anto79-ops/hass-ledfx](https://github.com/Anto79-ops/hass-ledfx) with fixes for LedFx 2.x,
-made and tested against LedFx 2.1.9. The changes live on the `ledfx-2.1.9-fixes` branch (`main` mirrors
+made against LedFx 2.1.9 and tested up to 2.2.1. The changes live on the `ledfx-2.1.9-fixes` branch (`main` mirrors
 upstream) and ship as `2.1.9-fixes.N` releases: add `https://github.com/chuck-amuck/hass-ledfx` to HACS as a
 custom integration repository to install them.
 
@@ -20,6 +20,11 @@ custom integration repository to install them.
 - Config, schema, colours and scenes are refreshed every 10 minutes instead of on every scan.
 - A Reconfigure option changes the LedFx address without removing the integration.
 - New entity IDs no longer include the LedFx IP address; existing entities keep theirs.
+- Playlists (LedFx 2.2+): a Playlist select starts one ("Off" stops it), Next/Previous scene buttons, a
+  Playlist playing switch to pause and resume, a Current scene sensor (with the playlist, position and mode) and
+  a Next scene change timestamp. A Scene select activates a scene and stops a running playlist first.
+- The LedFx device shows LedFx's version instead of its config-file version, and buttons of scenes deleted in
+  LedFx are removed.
 
 ## Requirements
 * LedFx version >= [0.10.7](https://github.com/LedFx/LedFx/releases/tag/v0.10.7)

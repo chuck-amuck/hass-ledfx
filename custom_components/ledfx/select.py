@@ -17,7 +17,9 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
+    ATTR_CURRENT_SCENE,
     ATTR_DEVICE,
+    ATTR_PLAYLIST_ACTIVE,
     ATTR_FIELD_EFFECTS,
     ATTR_FIELD_OPTIONS,
     ATTR_FIELD_TYPE,
@@ -456,6 +458,71 @@ class LedFxSelect(LedFxEntity, SelectEntity):
                 _LOGGER.debug("Audio input update error: %r", _e)
 
         return False
+
+    def _option_id(self, option: str) -> str | None:
+        """Id behind a playlist or scene option ({id: name} options).
+
+        :param option: str: Option value
+        :return str | None: Id
+        """
+
+        options: dict = self._updater.data.get(self._options_key, {})
+
+        return next((_id for _id, name in options.items() if name == option), None)
+
+    async def _playlist_change(self, option: str) -> bool:
+        """Start a playlist, or stop the running one with "Off".
+
+        :param option: str: Option value
+        :return bool: Result
+        """
+
+        playlist_id: str | None = self._option_id(option)
+
+        if playlist_id is None:
+            return False
+
+        try:
+            if playlist_id:
+                await self._updater.client.playlist_action("start", playlist_id)
+            else:
+                await self._updater.client.playlist_action("stop")
+        except LedFxError as _e:
+            _LOGGER.debug("Playlist change error: %r", _e)
+
+            return False
+
+        await self._updater.async_request_refresh()
+
+        return True
+
+    async def _scene_change(self, option: str) -> bool:
+        """Activate a scene. A running playlist is stopped first so it doesn't
+        replace the chosen scene at its next change.
+
+        :param option: str: Option value
+        :return bool: Result
+        """
+
+        scene_id: str | None = self._option_id(option)
+
+        if not scene_id:
+            return False
+
+        try:
+            if self._updater.data.get(ATTR_PLAYLIST_ACTIVE):
+                await self._updater.client.playlist_action("stop")
+
+            await self._updater.client.run_scene(scene_id)
+        except LedFxError as _e:
+            _LOGGER.debug("Scene change error: %r", _e)
+
+            return False
+
+        self._updater.data[ATTR_CURRENT_SCENE] = option
+        await self._updater.async_request_refresh()
+
+        return True
 
     async def _device_change(self, option: str) -> bool:
         """Device input

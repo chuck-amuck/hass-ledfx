@@ -18,12 +18,15 @@ from .const import (
     ATTR_LIGHT_EFFECT,
     ATTR_LIGHT_EFFECT_CONFIG,
     ATTR_LIGHT_STATE,
+    ATTR_PLAYLIST_ACTIVE,
+    ATTR_PLAYLIST_PLAYING,
     ATTR_STATE,
     SIGNAL_NEW_SWITCH,
     SWITCH_ICONS,
 )
 from .entity import LedFxEntity
 from .enum import ActionType
+from .exceptions import LedFxError
 from .helper import generate_entity_id
 from .updater import LedFxEntityDescription, LedFxUpdater, async_get_updater
 
@@ -56,7 +59,9 @@ async def async_setup_entry(
         async_add_entities(
             [
                 LedFxSwitch(
-                    f"{config_entry.entry_id}-{entity.device_code}-{entity.description.key}",
+                    f"{config_entry.entry_id}-{entity.description.key}"
+                    if entity.type == ActionType.PLAYLIST
+                    else f"{config_entry.entry_id}-{entity.device_code}-{entity.description.key}",
                     entity,
                     updater,
                 )
@@ -98,6 +103,15 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
         self._attr_device_info = entity.device_info
         self._attr_available: bool = True
 
+        if entity.type == ActionType.PLAYLIST:
+            # Play/pause of the running playlist, on the LedFx device itself.
+            self.entity_id = generate_entity_id(
+                ENTITY_ID_FORMAT, entity.description.key
+            )
+            self._attr_is_on, self._attr_available = self._playlist_state()
+
+            return
+
         self._attr_device_code = entity.device_code
 
         self.entity_id = generate_entity_id(
@@ -131,8 +145,33 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
         if entity.description.key in SWITCH_ICONS:
             self._attr_icon = SWITCH_ICONS[entity.description.key]
 
+    def _playlist_state(self) -> tuple[bool, bool]:
+        """Playlist switch state: on while playing; available while a playlist
+        is running (playing or paused).
+
+        :return tuple[bool, bool]: is_on, is_available
+        """
+
+        return bool(self._updater.data.get(ATTR_PLAYLIST_PLAYING)), bool(
+            self._updater.data.get(ATTR_STATE, False)
+            and self._updater.data.get(ATTR_PLAYLIST_ACTIVE)
+        )
+
     def _handle_coordinator_update(self) -> None:
         """Update state."""
+
+        if self._type == ActionType.PLAYLIST:
+            is_on, is_available = self._playlist_state()
+
+            if self._attr_is_on == is_on and self._attr_available == is_available:
+                return
+
+            self._attr_is_on = is_on
+            self._attr_available = is_available
+
+            self.async_write_ha_state()
+
+            return
 
         is_on: bool = bool(
             self._updater.data.get(
@@ -155,6 +194,25 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
 
         self.async_write_ha_state()
 
+    async def _playlist_toggle(self, state: bool) -> None:
+        """Resume (on) or pause (off) the running playlist.
+
+        :param state: bool: State
+        """
+
+        try:
+            await self._updater.client.playlist_action("resume" if state else "pause")
+        except LedFxError as _e:
+            _LOGGER.debug("Playlist pause/resume error: %r", _e)
+
+            return
+
+        self._updater.data[ATTR_PLAYLIST_PLAYING] = state
+        self._attr_is_on = state
+        self.async_write_ha_state()
+
+        await self._updater.async_request_refresh()
+
     async def _device_toggle(self, state: bool) -> None:
         """Device input
 
@@ -169,6 +227,11 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
         :param **kwargs: Any
         """
 
+        if self._type == ActionType.PLAYLIST:
+            await self._playlist_toggle(True)
+
+            return
+
         if action := getattr(self, f"_{ActionType.DEVICE}_toggle"):
             await action(True)
 
@@ -181,6 +244,11 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
 
         :param **kwargs: Any
         """
+
+        if self._type == ActionType.PLAYLIST:
+            await self._playlist_toggle(False)
+
+            return
 
         if action := getattr(self, f"_{ActionType.DEVICE}_toggle"):
             await action(False)

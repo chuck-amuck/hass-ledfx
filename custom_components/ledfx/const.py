@@ -79,6 +79,30 @@ ATTR_SELECT_DEVICE_EFFECT_NAME: Final = "Effect"
 # with its default config (LedFx 2.3.x has no per-effect "reset" preset).
 ATTR_PRESET_DEFAULT: Final = "Default"
 
+"""Playlist and scene attributes"""
+# The playlist and scene selects keep their options in data as {id: name}. The
+# playlist options start with ("" -> "Off"), which stops the running playlist.
+ATTR_SELECT_PLAYLIST: Final = "playlist"
+ATTR_SELECT_PLAYLIST_NAME: Final = "Playlist"
+ATTR_SELECT_PLAYLIST_OPTIONS: Final = "playlist_options"
+ATTR_PLAYLIST_OFF: Final = "Off"
+ATTR_SELECT_SCENE: Final = "scene"
+ATTR_SELECT_SCENE_NAME: Final = "Scene"
+ATTR_SELECT_SCENE_OPTIONS: Final = "scene_options"
+ATTR_PLAYLIST_ACTIVE: Final = "playlist_active"
+ATTR_PLAYLIST_PLAYING: Final = "playlist_playing"
+ATTR_PLAYLIST_PLAYING_NAME: Final = "Playlist playing"
+ATTR_PLAYLIST_NEXT: Final = "playlist_next"
+ATTR_PLAYLIST_NEXT_NAME: Final = "Next scene"
+ATTR_PLAYLIST_PREVIOUS: Final = "playlist_previous"
+ATTR_PLAYLIST_PREVIOUS_NAME: Final = "Previous scene"
+ATTR_CURRENT_SCENE: Final = "current_scene"
+ATTR_CURRENT_SCENE_NAME: Final = "Current scene"
+ATTR_NEXT_SCENE_CHANGE: Final = "next_scene_change"
+ATTR_NEXT_SCENE_CHANGE_NAME: Final = "Next scene change"
+# A sensor's extra state attributes are read from data[f"{key}{suffix}"].
+ATTR_ATTRIBUTES_SUFFIX: Final = "_attributes"
+
 """Light attributes"""
 ATTR_LIGHT_STATE: Final = "state"
 ATTR_LIGHT_BRIGHTNESS: Final = "brightness"
