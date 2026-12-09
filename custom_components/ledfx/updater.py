@@ -1278,16 +1278,25 @@ class LedFxUpdater(DataUpdateCoordinator):
             data[ATTR_NEXT_SCENE_CHANGE] = next_change
 
 
+SMALL_WORDS = frozenset({"a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to"})
+
+
 def scene_name(code: str, scene: dict) -> str:
-    """Display name of a scene: its LedFx name, title-cased as the scene
-    buttons always were.
+    """Display name of a scene: its LedFx name with each word capitalised,
+    as the scene buttons always were. Unlike str.title(), it keeps letters
+    after an apostrophe ("New Year's Eve"), the rest of each word
+    ("DJ Mix") and short joining words ("Fourth of July") as written.
 
     :param code: str: scene id
     :param scene: dict: scene
     :return str
     """
 
-    return str(scene.get("name") or code).title()
+    words = str(scene.get("name") or code).split(" ")
+    return " ".join(
+        word.lower() if index and word.lower() in SMALL_WORDS else word[:1].upper() + word[1:]
+        for index, word in enumerate(words)
+    )
 
 
 def unique_names(names: dict[str, str], reserved: set | None = None) -> dict[str, str]:

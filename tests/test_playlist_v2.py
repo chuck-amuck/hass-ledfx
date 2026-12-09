@@ -41,7 +41,7 @@ from custom_components.ledfx.const import (
 )
 from custom_components.ledfx.enum import Method
 from custom_components.ledfx.exceptions import LedFxConnectionError
-from custom_components.ledfx.updater import LedFxUpdater, unique_names
+from custom_components.ledfx.updater import LedFxUpdater, scene_name, unique_names
 from tests.setup import MOCK_IP_ADDRESS, MOCK_PORT, async_mock_client_2, async_setup, get_url
 
 PLAYLIST = "select.ledfx_playlist"
@@ -100,6 +100,18 @@ async def test_client_playlists(hass: HomeAssistant, httpx_mock: HTTPXMock) -> N
     assert request is not None
     assert request.url == get_url("playlists")
     assert json.loads(request.content) == {"action": "start", "id": "chill"}
+
+
+def test_scene_name() -> None:
+    """Scene names are capitalised per word without str.title()'s apostrophe bug."""
+
+    assert scene_name("new-scene", {"name": "New scene"}) == "New Scene"
+    assert scene_name("nye", {"name": "New Year's Eve"}) == "New Year's Eve"
+    assert scene_name("stp", {"name": "St. Patrick's"}) == "St. Patrick's"
+    assert scene_name("july", {"name": "Fourth of July"}) == "Fourth of July"
+    assert scene_name("of-mice", {"name": "of mice"}) == "Of Mice"
+    assert scene_name("dj", {"name": "DJ mix"}) == "DJ Mix"
+    assert scene_name("blade", {}) == "Blade"
 
 
 def test_unique_names() -> None:
