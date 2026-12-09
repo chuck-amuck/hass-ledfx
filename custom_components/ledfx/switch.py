@@ -255,6 +255,17 @@ class LedFxSwitch(LedFxEntity, SwitchEntity):
                 f"LedFx did not turn {self.name} {'on' if state else 'off'}"
             ) from _e
 
+        if not state:
+            # A preview-only virtual stops writing to its device, but a device
+            # shared by several virtuals keeps sending the last frame this one
+            # wrote. Blank it once; with preview_only set, nothing overwrites it.
+            try:
+                await self._updater.client.force_color(
+                    self._attr_device_code, "#000000"
+                )
+            except LedFxError as _e:
+                _LOGGER.warning("Could not blank %s: %r", self._attr_device_code, _e)
+
         self._updater.data[f"{self._attr_device_code}_{ATTR_OUTPUT}"] = state
         self._attr_is_on = state
 

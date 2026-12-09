@@ -354,6 +354,20 @@ class LedFxClient:
             "virtuals", Method.POST, {"id": virtual_id, "config": config}
         )
 
+    async def force_color(self, virtual_id: str, color: str) -> dict:
+        """Set every pixel of a virtual to one colour, once.
+
+        :param virtual_id: str: virtual id
+        :param color: str: colour, e.g. #000000
+        :return dict: dict with api data.
+        """
+
+        return await self.request(
+            f"virtuals_tools/{virtual_id}",
+            Method.PUT,
+            {"tool": "force_color", "color": color},
+        )
+
     def _debug(self, message: str, url: str, content: Any, path: str) -> None:
         """Debug log
 

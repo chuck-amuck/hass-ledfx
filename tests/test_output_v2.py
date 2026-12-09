@@ -80,25 +80,31 @@ async def test_client_updates(hass: HomeAssistant, httpx_mock: HTTPXMock) -> Non
     """Config and virtual updates send only the changed keys."""
 
     success: str = json.dumps({"status": "success"})
-    httpx_mock.add_response(text=success, method=Method.PUT)
+    httpx_mock.add_response(text=success, method=Method.PUT, is_reusable=True)
     httpx_mock.add_response(text=success, method=Method.POST)
 
     client = LedFxClient(get_async_client(hass, False), MOCK_IP_ADDRESS, MOCK_PORT)
 
     await client.update_config({"global_brightness": 0.4})
     await client.update_virtual_config("wled", {"preview_only": True})
+    await client.force_color("wled", "#000000")
 
-    request: Request | None = httpx_mock.get_request(method=Method.PUT)
-    assert request is not None
-    assert request.url == get_url("config")
-    assert json.loads(request.content) == {"global_brightness": 0.4}
+    requests: list[Request] = httpx_mock.get_requests(method=Method.PUT)
+    assert requests[0].url == get_url("config")
+    assert json.loads(requests[0].content) == {"global_brightness": 0.4}
 
-    request = httpx_mock.get_request(method=Method.POST)
+    request: Request | None = httpx_mock.get_request(method=Method.POST)
     assert request is not None
     assert request.url == get_url("virtuals")
     assert json.loads(request.content) == {
         "id": "wled",
         "config": {"preview_only": True},
+    }
+
+    assert requests[-1].url == get_url("virtuals_tools/wled")
+    assert json.loads(requests[-1].content) == {
+        "tool": "force_color",
+        "color": "#000000",
     }
 
 
@@ -167,6 +173,9 @@ async def test_output(hass: HomeAssistant) -> None:
         update = mock_client.return_value.update_virtual_config = AsyncMock(
             return_value={"status": "success"}
         )
+        blank = mock_client.return_value.force_color = AsyncMock(
+            return_value={"status": "success"}
+        )
 
         await _setup(hass)
 
@@ -179,6 +188,8 @@ async def test_output(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
         update.assert_awaited_once_with("wled", {"preview_only": True})
+        # Off also blanks the area, so a shared device doesn't keep its last frame.
+        blank.assert_awaited_once_with("wled", "#000000")
         assert hass.states.get(OUTPUT).state == STATE_OFF
 
         update.reset_mock()
@@ -188,6 +199,7 @@ async def test_output(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
         update.assert_awaited_once_with("wled-1", {"preview_only": False})
+        blank.assert_awaited_once()
         assert hass.states.get(OUTPUT_2).state == STATE_ON
 
         update.side_effect = LedFxRequestError("Request error")
