@@ -9,8 +9,9 @@ Component for deep integration [LedFx](https://github.com/LedFx/LedFx) from [Hom
 
 This is a fork of [Anto79-ops/hass-ledfx](https://github.com/Anto79-ops/hass-ledfx) with fixes for LedFx 2.x,
 made against LedFx 2.1.9 and tested up to 2.2.1. The changes live on the `ledfx-2.1.9-fixes` branch (`main` mirrors
-upstream) and ship as `2.1.9-fixes.N` releases: add `https://github.com/chuck-amuck/hass-ledfx` to HACS as a
-custom integration repository to install them.
+upstream) and ship as releases numbered from the upstream integration's 3.0.0 (3.1.0 onwards; earlier fork
+releases were tagged `2.1.9-fixes.N`): add `https://github.com/chuck-amuck/hass-ledfx` to HACS as a custom
+integration repository to install them.
 
 - Presets are sent with the category LedFx 2.x expects (`ledfx_presets` / `user_presets`), and effect-config
   entities are generated from the 2.x schema.
@@ -25,6 +26,7 @@ custom integration repository to install them.
   a Next scene change timestamp. A Scene select activates a scene and stops a running playlist first.
 - The LedFx device shows LedFx's version instead of its config-file version, and buttons of scenes deleted in
   LedFx are removed.
+- Scene names keep apostrophes and short words as written ("New Year's Eve", "Fourth of July").
 
 ## Requirements
 * LedFx version >= [0.10.7](https://github.com/LedFx/LedFx/releases/tag/v0.10.7)
