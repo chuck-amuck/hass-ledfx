@@ -28,6 +28,7 @@ from .const import (
     ATTR_PLAYLIST_PLAYING,
     ATTR_PREVIEW_ONLY,
     ATTR_STATE,
+    OUTPUT_OFF_SUFFIX,
     SIGNAL_NEW_SWITCH,
     SWITCH_ICONS,
 )
@@ -301,7 +302,8 @@ class LedFxSwitch(LedFxEntity, SwitchEntity, RestoreEntity):
 
         A whole device stops sending (preview_only), so the device can show its
         own effects again. A slice of a shared device keeps sending, black
-        (max_brightness 0): see LedFxUpdater._add_output_entity.
+        (max_brightness 0): see LedFxUpdater._add_output_entity. A Govee light's
+        virtual moves to a dummy device: see _govee_output.
 
         :param state: bool: State
         """
@@ -310,6 +312,12 @@ class LedFxSwitch(LedFxEntity, SwitchEntity, RestoreEntity):
         is_slice: bool = bool(self._updater.data.get(f"{code}_{ATTR_OUTPUT}_slice"))
         cached: dict = self._updater.data.get(f"{code}_{ATTR_LIGHT_CONFIG}", {})
         config: dict = {ATTR_PREVIEW_ONLY: not state}
+        govee: tuple[str, int] | None = self._updater.data.get(
+            f"{code}_{ATTR_OUTPUT}_govee"
+        )
+
+        if govee:
+            config = {ATTR_PREVIEW_ONLY: False}
 
         if is_slice:
             current: float = float(cached.get(ATTR_MAX_BRIGHTNESS, 1))
@@ -328,13 +336,17 @@ class LedFxSwitch(LedFxEntity, SwitchEntity, RestoreEntity):
                 )
 
         try:
-            await self._updater.client.update_virtual_config(code, config)
+            if govee:
+                await self._govee_output(code, *govee, state)
+
+            if not govee or cached.get(ATTR_PREVIEW_ONLY):
+                await self._updater.client.update_virtual_config(code, config)
         except LedFxError as _e:
             raise HomeAssistantError(
                 f"LedFx did not turn {self.name} {'on' if state else 'off'}"
             ) from _e
 
-        if not state and not is_slice:
+        if not state and not is_slice and not govee:
             # A preview-only virtual stops writing to its device, but a device
             # shared by several virtuals keeps sending the last frame this one
             # wrote. Blank it once; with preview_only set, nothing overwrites it.
@@ -352,6 +364,36 @@ class LedFxSwitch(LedFxEntity, SwitchEntity, RestoreEntity):
         self._attr_extra_state_attributes = self._output_attributes()
 
         self.async_write_ha_state()
+
+    async def _govee_output(
+        self, code: str, device: str, pixels: int, state: bool
+    ) -> None:
+        """Point a Govee light's virtual at the light (on) or at a dummy (off).
+
+        LedFx puts the light in streaming mode when a virtual starts using its
+        device and ends the mode when none does. In that mode the light ignores
+        other colours and, with no frames coming, stays dark for about a minute,
+        so preview_only can't hand it back. The virtual keeps running on the
+        dummy, so a scene or playlist change doesn't touch the light either.
+
+        :param code: str: Virtual id
+        :param device: str: The light's device id
+        :param pixels: int: Pixel count
+        :param state: bool: State
+        """
+
+        client = self._updater.client
+        target: str = device
+
+        if not state:
+            target = f"{code}{OUTPUT_OFF_SUFFIX}"
+
+            if target not in (await client.devices()).get("devices", {}):
+                await client.add_device(
+                    "dummy", {"name": target, "pixel_count": pixels}
+                )
+
+        await client.update_virtual_segments(code, [[target, 0, pixels - 1, False]])
 
     async def _device_toggle(self, state: bool) -> None:
         """Device input

@@ -87,9 +87,11 @@ from .const import (
     ATTR_STATE,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TIMEOUT,
+    DEVICE_TYPE_GOVEE,
     DOMAIN,
     MAINTAINER,
     NAME,
+    OUTPUT_OFF_SUFFIX,
     STATIC_REFRESH_INTERVAL,
     SIGNAL_NEW_BUTTON,
     SIGNAL_NEW_DEVICE,
@@ -748,6 +750,7 @@ class LedFxUpdater(DataUpdateCoordinator):
         sending: LedFx flushes a shared device only when its priority virtual
         updates, and a preview_only virtual never does, so a quiet first slice
         would stop the whole device. A slice is "off" while max_brightness is 0.
+        A Govee light is "off" while its virtual points at a dummy device.
 
         :param data: dict
         :param code: str: Device code
@@ -766,6 +769,16 @@ class LedFxUpdater(DataUpdateCoordinator):
         data[f"{code}_{ATTR_OUTPUT}"] = not config[ATTR_PREVIEW_ONLY] and (
             not is_slice or brightness > 0
         )
+
+        if not is_slice and virtual.get("type") == DEVICE_TYPE_GOVEE:
+            data[f"{code}_{ATTR_OUTPUT}_govee"] = (
+                virtual[ATTR_IS_DEVICE],
+                int(virtual.get("pixel_count", 1)),
+            )
+            data[f"{code}_{ATTR_OUTPUT}"] = not config[ATTR_PREVIEW_ONLY] and any(
+                segment[0] == virtual[ATTR_IS_DEVICE]
+                for segment in virtual.get("segments", [])
+            )
 
         if is_slice and brightness > 0:
             # What Output on puts back after off, including a value set in LedFx.
@@ -827,6 +840,10 @@ class LedFxUpdater(DataUpdateCoordinator):
         if v_response["virtuals"]:
             devices: dict = {}
             for key, virtual in v_response["virtuals"].items():
+                if key.endswith(OUTPUT_OFF_SUFFIX):
+                    # Where a Govee light's virtual points while its output is off.
+                    continue
+
                 devices[key] = virtual
 
                 if (

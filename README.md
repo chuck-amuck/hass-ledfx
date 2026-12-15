@@ -41,6 +41,10 @@ integration repository to install them.
     main segment only" on.
   - A whole-device virtual whose device also has slices is treated as a whole device. If it plays alongside the
     slices and is turned off, the slices on that device can stop updating; play one or the other.
+  - For a Govee light, off points its virtual at a dummy device (`<virtual>-output-off`, made the first time and
+    hidden from Home Assistant). LedFx then ends the light's streaming mode, so it takes colours from the Govee app
+    or Home Assistant again at once, and scene changes leave it alone. Off and on again restarts the streaming,
+    for a light that lost power meanwhile.
   - A virtual deleted in LedFx leaves its Output switch unavailable.
 
 ## Requirements

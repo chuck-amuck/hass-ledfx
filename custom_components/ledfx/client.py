@@ -354,6 +354,30 @@ class LedFxClient:
             "virtuals", Method.POST, {"id": virtual_id, "config": config}
         )
 
+    async def update_virtual_segments(self, virtual_id: str, segments: list) -> dict:
+        """Point a virtual at other device pixels.
+
+        :param virtual_id: str: virtual id
+        :param segments: list: [device id, first pixel, last pixel, inverted] each
+        :return dict: dict with api data.
+        """
+
+        return await self.request(
+            f"virtuals/{virtual_id}", Method.POST, {"segments": segments}
+        )
+
+    async def add_device(self, device_type: str, config: dict) -> dict:
+        """Add a device (LedFx makes its virtual too).
+
+        :param device_type: str: LedFx device type, e.g. dummy
+        :param config: dict: device config, with its name
+        :return dict: dict with api data.
+        """
+
+        return await self.request(
+            "devices", Method.POST, {"type": device_type, "config": config}
+        )
+
     async def force_color(self, virtual_id: str, color: str) -> dict:
         """Set every pixel of a virtual to one colour, once.
 

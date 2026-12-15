@@ -114,6 +114,11 @@ ATTR_OUTPUT_NAME: Final = "Output"
 ATTR_PREVIEW_ONLY: Final = "preview_only"
 ATTR_MAX_BRIGHTNESS: Final = "max_brightness"
 ATTR_IS_DEVICE: Final = "is_device"
+# A Govee light stays in LedFx's streaming mode, dark and deaf to other colours,
+# for as long as a virtual uses its device. Its Output switch moves the virtual
+# to a dummy device and back instead, so LedFx ends and restarts the mode.
+DEVICE_TYPE_GOVEE: Final = "govee"
+OUTPUT_OFF_SUFFIX: Final = "-output-off"
 # A slice's Output switch attribute: the max_brightness that on puts back.
 ATTR_ON_MAX_BRIGHTNESS: Final = "on_max_brightness"
 # A sensor's extra state attributes are read from data[f"{key}{suffix}"].

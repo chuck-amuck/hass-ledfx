@@ -444,3 +444,133 @@ async def test_output_older_ledfx(hass: HomeAssistant) -> None:
             SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
         )
         update.assert_awaited_once_with("wled", {"preview_only": True})
+
+
+def _mock_govee(mock_client, segments: list, sink: bool = False) -> None:
+    """Make the wled fixture a 7-segment Govee light, with the dummy if `sink`."""
+
+    devices: dict = _fixture("devices_data.json")
+    devices["devices"]["wled"]["type"] = "govee"
+    virtuals: dict = _fixture("virtuals_data.json")
+    virtuals["virtuals"]["wled"] |= {
+        "is_device": "wled",
+        "pixel_count": 7,
+        "segments": segments,
+    }
+    virtuals["virtuals"]["wled"]["config"]["preview_only"] = False
+
+    if sink:
+        code: str = "wled-output-off"
+        devices["devices"][code] = devices["devices"]["wled"] | {
+            "id": code,
+            "type": "dummy",
+        }
+        virtuals["virtuals"][code] = json.loads(
+            json.dumps(virtuals["virtuals"]["wled"])
+        ) | {"id": code, "is_device": code}
+
+    mock_client.return_value.devices = AsyncMock(return_value=devices)
+    mock_client.return_value.virtuals = AsyncMock(return_value=virtuals)
+
+    for method in (
+        "add_device",
+        "update_virtual_segments",
+        "update_virtual_config",
+        "force_color",
+    ):
+        setattr(
+            mock_client.return_value,
+            method,
+            AsyncMock(return_value={"status": "success"}),
+        )
+
+
+@pytest.mark.asyncio
+async def test_output_govee(hass: HomeAssistant) -> None:
+    """A Govee light's Output moves its virtual to a dummy device and back."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_govee(mock_client, [["wled", 0, 6, False]])
+        client = mock_client.return_value
+
+        await _setup(hass)
+        assert hass.states.get(OUTPUT).state == STATE_ON
+
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+
+        client.add_device.assert_awaited_once_with(
+            "dummy", {"name": "wled-output-off", "pixel_count": 7}
+        )
+        client.update_virtual_segments.assert_awaited_once_with(
+            "wled", [["wled-output-off", 0, 6, False]]
+        )
+        client.update_virtual_config.assert_not_awaited()
+        client.force_color.assert_not_awaited()
+        assert hass.states.get(OUTPUT).state == STATE_OFF
+
+        client.update_virtual_segments.reset_mock()
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+
+        client.update_virtual_segments.assert_awaited_once_with(
+            "wled", [["wled", 0, 6, False]]
+        )
+        assert hass.states.get(OUTPUT).state == STATE_ON
+
+        client.update_virtual_segments.side_effect = LedFxRequestError("Request error")
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                SWITCH_DOMAIN,
+                SERVICE_TURN_OFF,
+                {ATTR_ENTITY_ID: OUTPUT},
+                blocking=True,
+            )
+        assert hass.states.get(OUTPUT).state == STATE_ON
+
+
+@pytest.mark.asyncio
+async def test_output_govee_off(hass: HomeAssistant) -> None:
+    """A Govee virtual on its dummy reads as off; the dummy gets no entities."""
+
+    with patch("custom_components.ledfx.updater.LedFxClient") as mock_client:
+        await async_mock_client_2(mock_client)
+        _mock_govee(mock_client, [["wled-output-off", 0, 6, False]], sink=True)
+
+        await _setup(hass)
+
+        assert hass.states.get(OUTPUT).state == STATE_OFF
+        assert not [
+            state for state in hass.states.async_all() if "output_off" in state.entity_id
+        ]
+
+        # The dummy is already there, so off again doesn't add another.
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+        mock_client.return_value.add_device.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_client_segments(hass: HomeAssistant, httpx_mock: HTTPXMock) -> None:
+    """Segment and device calls use LedFx's endpoints."""
+
+    httpx_mock.add_response(
+        text=json.dumps({"status": "success"}), method=Method.POST, is_reusable=True
+    )
+    client = LedFxClient(get_async_client(hass, False), MOCK_IP_ADDRESS, MOCK_PORT)
+
+    await client.update_virtual_segments("wled", [["wled", 0, 6, False]])
+    await client.add_device("dummy", {"name": "x", "pixel_count": 7})
+
+    first, second = httpx_mock.get_requests(method=Method.POST)
+    assert first.url == get_url("virtuals/wled")
+    assert json.loads(first.content) == {"segments": [["wled", 0, 6, False]]}
+    assert second.url == get_url("devices")
+    assert json.loads(second.content) == {
+        "type": "dummy",
+        "config": {"name": "x", "pixel_count": 7},
+    }
