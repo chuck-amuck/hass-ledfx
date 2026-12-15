@@ -43,8 +43,8 @@ integration repository to install them.
     slices and is turned off, the slices on that device can stop updating; play one or the other.
   - For a Govee light, off points its virtual at a dummy device (`<virtual>-output-off`, made the first time and
     hidden from Home Assistant). LedFx then ends the light's streaming mode, so it takes colours from the Govee app
-    or Home Assistant again at once, and scene changes leave it alone. Off and on again restarts the streaming,
-    for a light that lost power meanwhile.
+    or Home Assistant again at once, and scene changes leave it alone. Turning it on while it is already on
+    restarts the streaming, for a light that was switched off and on meanwhile.
   - A virtual deleted in LedFx leaves its Output switch unavailable.
 
 ## Requirements

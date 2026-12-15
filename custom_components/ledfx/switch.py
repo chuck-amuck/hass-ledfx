@@ -337,6 +337,11 @@ class LedFxSwitch(LedFxEntity, SwitchEntity, RestoreEntity):
 
         try:
             if govee:
+                if state and self._updater.data.get(f"{code}_{ATTR_OUTPUT}"):
+                    # On while already on: restart the streaming mode, which a
+                    # light that was switched off and on again has left.
+                    await self._govee_output(code, *govee, False)
+
                 await self._govee_output(code, *govee, state)
 
             if not govee or cached.get(ATTR_PREVIEW_ONLY):

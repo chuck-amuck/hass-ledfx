@@ -521,6 +521,18 @@ async def test_output_govee(hass: HomeAssistant) -> None:
         )
         assert hass.states.get(OUTPUT).state == STATE_ON
 
+        # On while already on goes through the dummy, to restart the streaming.
+        client.update_virtual_segments.reset_mock()
+        await hass.services.async_call(
+            SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: OUTPUT}, blocking=True
+        )
+
+        assert [
+            call.args[1][0][0]
+            for call in client.update_virtual_segments.await_args_list
+        ] == ["wled-output-off", "wled"]
+        assert hass.states.get(OUTPUT).state == STATE_ON
+
         client.update_virtual_segments.side_effect = LedFxRequestError("Request error")
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
